@@ -1,0 +1,10 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+__pycache__/
+/Content/Blackfern/
+/ImportAssets/
+/SourceArt/
