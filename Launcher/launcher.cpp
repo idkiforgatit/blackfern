@@ -1,4 +1,4 @@
-// Blackfern launcher: one file that unpacks the project, finds Unreal Engine 5.9, compiles the code,
+// Blackfern launcher: one file that fetches and unpacks the project, finds Unreal Engine 5.9, compiles the code,
 // lets Unreal build the map once, and opens the game at its main menu. Later runs go straight to the game.
 #ifndef UNICODE
 #define UNICODE
@@ -14,6 +14,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <winhttp.h>
 #include <zlib.h>
 #include <algorithm>
 #include <cstdint>
@@ -23,6 +24,7 @@
 typedef std::wstring W; typedef std::string S; typedef uint64_t u64; typedef uint32_t u32;
 
 static const wchar_t* AppName = L"Blackfern";
+static const wchar_t* DataUrl = L"https://raw.githubusercontent.com/idkiforgatit/blackfern/main/data/";
 static const int WantMajor = 5, WantMinor = 9;
 
 // ---------------------------------------------------------------- small helpers
@@ -49,7 +51,7 @@ static bool Has(const S& s, const char* k) { return s.find(k) != S::npos; }
 
 // ---------------------------------------------------------------- state shared by the window and the worker
 enum { StepUnpack, StepEngine, StepCompile, StepMap, StepOpen, Steps };
-static const wchar_t* StepName[Steps] = { L"Unpack the game", L"Find Unreal Engine 5.9", L"Compile the code", L"Build the forest map", L"Open the main menu" };
+static const wchar_t* StepName[Steps] = { L"Get the game files", L"Find Unreal Engine 5.9", L"Compile the code", L"Build the forest map", L"Open the main menu" };
 enum Act { ActNone, ActEngine, ActStudio, ActRetry };
 struct Problem { W Title, Body; S Details; Act What = ActNone; W OtherEngine, OtherVersion; };
 static CRITICAL_SECTION Lock; static HWND Wnd; static UINT Dpi = 96;
@@ -118,7 +120,46 @@ template <class F> static Run Execute(W cmd, const W& dir, const W& log, F onLin
 #pragma pack(push, 1)
 struct Footer { char Magic[8]; u64 Index; u32 Count; u32 Id; u64 Raw; };
 #pragma pack(pop)
-struct Entry { W Path; u64 At, Packed, Raw; u32 Crc; int Method; };
+struct Entry { W Path; u64 At, Packed, Raw; u32 Crc; int Method, Part; }; // Part 0 is this .exe, the others are data files
+struct DataFile { W Name; u64 Size = 0; W Path; bool Fetched = false; HANDLE File = INVALID_HANDLE_VALUE; };
+static u64 SizeOf(const W& p) { WIN32_FILE_ATTRIBUTE_DATA d; return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d) ? (u64)d.nFileSizeHigh << 32 | d.nFileSizeLow : 0; }
+static bool Fetch(const W& url, const W& to, u64 size, u64 before, u64 total)
+{
+	wchar_t host[256], path[2048]; URL_COMPONENTS u = { sizeof(u) }; u.lpszHostName = host; u.dwHostNameLength = 256; u.lpszUrlPath = path; u.dwUrlPathLength = 2048; if (!WinHttpCrackUrl(url.c_str(), 0, 0, &u)) return false;
+	HINTERNET s = WinHttpOpen(AppName, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, 0, 0, 0); if (!s) s = WinHttpOpen(AppName, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, 0, 0, 0);
+	HINTERNET c = s ? WinHttpConnect(s, host, u.nPort, 0) : 0, q = c ? WinHttpOpenRequest(c, L"GET", path, 0, 0, 0, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : 0; DWORD code = 0, n = sizeof(code), g; u64 got = 0; W tmp = to + L".part";
+	bool ok = q && WinHttpSendRequest(q, 0, 0, 0, 0, 0, 0) && WinHttpReceiveResponse(q, 0) && WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, 0, &code, &n, 0) && code == 200;
+	if (ok)
+	{
+		HANDLE o = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); std::vector<char> b(1 << 18); ok = o != INVALID_HANDLE_VALUE;
+		while (ok && !Stop && WinHttpReadData(q, b.data(), (DWORD)b.size(), &n) && n) { ok = WriteFile(o, b.data(), n, &g, 0) && g == n; got += n; wchar_t t[96]; swprintf(t, 96, L"Downloading the game files: %d of %d MB", (int)((before + got) / 1000000), (int)(total / 1000000)); Tell(t, total ? (double)(before + got) / total : 0); }
+		if (o != INVALID_HANDLE_VALUE) CloseHandle(o);
+		ok = ok && !Stop && got == size && MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
+	}
+	if (q) WinHttpCloseHandle(q);
+	if (c) WinHttpCloseHandle(c);
+	if (s) WinHttpCloseHandle(s);
+	return ok;
+}
+// Data files lie next to this .exe when the whole ZIP was downloaded. Otherwise they are fetched, and finished ones are kept for a retry.
+static bool GetData(std::vector<DataFile>& data, const std::vector<bool>& need, const W& self)
+{
+	W store = Root + L"\\Saved\\Download", from = Env(L"BLACKFERN_DATA_URL"); if (from.empty()) from = DataUrl; u64 total = 0, before = 0;
+	for (size_t i = 1; i < data.size(); i++) if (need[i]) { for (const W& d : { Parent(self) + L"\\data", store }) if (data[i].Path.empty() && SizeOf(d + L"\\" + data[i].Name) == data[i].Size) data[i].Path = d + L"\\" + data[i].Name; data[i].Fetched = data[i].Path.empty() || Parent(data[i].Path) == store; if (data[i].Path.empty()) total += data[i].Size; }
+	for (size_t i = 1; i < data.size(); i++) if (need[i])
+	{
+		if (data[i].Path.empty())
+		{
+			MakeDirs(store); W to = store + L"\\" + data[i].Name; bool ok = false; Tell(L"Downloading the game files", total ? (double)before / total : 0);
+			for (int t = 0; t < 3 && !ok && !Stop; t++) { if (t) Sleep(1500 * t); ok = Fetch(from + data[i].Name, to, data[i].Size, before, total); }
+			if (Stop) return false;
+			if (!ok) return Fail(L"The game files could not be downloaded", L"Check the internet connection and try again: finished files are kept. Or download everything at once: on github.com/idkiforgatit/blackfern choose Code, Download ZIP, extract the whole ZIP, and run Blackfern.exe from the extracted folder.");
+			data[i].Path = to; before += data[i].Size;
+		}
+		data[i].File = CreateFileW(data[i].Path.c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); if (data[i].File == INVALID_HANDLE_VALUE) return Fail(L"Could not read the game files", data[i].Path + L" cannot be opened. Try again.");
+	}
+	return true;
+}
 static bool ReadAt(HANDLE h, u64 at, void* p, DWORD n) { LARGE_INTEGER o; o.QuadPart = at; DWORD g = 0; return SetFilePointerEx(h, o, 0, FILE_BEGIN) && ReadFile(h, p, n, &g, 0) && g == n; }
 static bool FileMatches(const W& p, const Entry& e)
 {
@@ -148,24 +189,38 @@ static bool Extract(HANDLE exe, const Entry& e, const W& to, u64& done, u64 tota
 static bool PlainAscii(const W& s) { for (wchar_t c : s) if (c < 33 || c > 126) return false; return true; }
 static bool Unpack(S& id)
 {
-	wchar_t self[32768]; GetModuleFileNameW(0, self, 32768); HANDLE h = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); LARGE_INTEGER size; Footer f; bool ok = h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &size) && ReadAt(h, size.QuadPart - sizeof(f), &f, sizeof(f)) && !memcmp(f.Magic, "BFPAYLD1", 8);
+	wchar_t self[32768]; GetModuleFileNameW(0, self, 32768); HANDLE h = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); LARGE_INTEGER size; Footer f; bool ok = h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &size) && ReadAt(h, size.QuadPart - sizeof(f), &f, sizeof(f)) && !memcmp(f.Magic, "BFPAYLD2", 8);
 	if (!ok) { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); return Fail(L"This download is incomplete", L"The game files inside this .exe are missing or cut off. Download it again.", S(), ActNone); }
 	std::vector<char> ix((size_t)(size.QuadPart - sizeof(f) - f.Index)); if (!ReadAt(h, f.Index, ix.data(), (DWORD)ix.size()) || crc32(0, (Bytef*)ix.data(), (uInt)ix.size()) != f.Id) { CloseHandle(h); return Fail(L"This download is damaged", L"The list of game files inside this .exe does not add up. Download it again.", S(), ActNone); }
-	std::vector<Entry> all; const char* p = ix.data(); for (u32 i = 0; i < f.Count; i++) { uint16_t n; memcpy(&n, p, 2); p += 2; Entry e; e.Path = Wide(S(p, n)); p += n; memcpy(&e.At, p, 8); memcpy(&e.Packed, p + 8, 8); memcpy(&e.Raw, p + 16, 8); memcpy(&e.Crc, p + 24, 4); e.Method = p[28]; p += 29; all.push_back(e); }
+	std::vector<Entry> all; const char* p = ix.data(); for (u32 i = 0; i < f.Count; i++) { uint16_t n; memcpy(&n, p, 2); p += 2; Entry e; e.Path = Wide(S(p, n)); p += n; memcpy(&e.At, p, 8); memcpy(&e.Packed, p + 8, 8); memcpy(&e.Raw, p + 16, 8); memcpy(&e.Crc, p + 24, 4); e.Method = p[28]; e.Part = (unsigned char)p[29]; p += 30; all.push_back(e); }
+	std::vector<DataFile> data(1 + (unsigned char)*p++); for (size_t i = 1; i < data.size(); i++) { size_t n = (unsigned char)*p++; data[i].Name = Wide(S(p, n)); p += n; memcpy(&data[i].Size, p, 8); p += 8; }
+	struct Closer { std::vector<DataFile>& D; ~Closer() { for (auto& d : D) if (d.File != INVALID_HANDLE_VALUE) CloseHandle(d.File); } };
 	char hex[16]; sprintf(hex, "%08x", (unsigned)f.Id); id = hex; S had = GetState("payload"); bool same = had == id; u64 done = 0;
 	if (!same)
 	{
-		ULARGE_INTEGER avail = {}; MakeDirs(Root); if (GetDiskFreeSpaceExW(Root.c_str(), &avail, 0, 0) && avail.QuadPart < f.Raw + (2ull << 30)) { CloseHandle(h); return Fail(L"Not enough free space", L"Free up space on the drive that holds " + Root + L", then try again. Unreal also needs room for the imported game, so leave at least 20 GB."); }
+		ULARGE_INTEGER avail = {}; MakeDirs(Root); if (GetDiskFreeSpaceExW(Root.c_str(), &avail, 0, 0) && avail.QuadPart < 2 * f.Raw + (2ull << 30)) { CloseHandle(h); return Fail(L"Not enough free space", L"Free up space on the drive that holds " + Root + L", then try again. Unreal also needs room for the imported game, so leave at least 20 GB."); }
 	}
-	for (auto& e : all)
+	// Same version: only bring back what is missing, so edits made in Unreal or in the code are never undone.
+	std::vector<bool> need(data.size()), have(all.size()); Tell(L"Checking the game files");
+	for (size_t i = 0; i < all.size(); i++) { if (Stop) { CloseHandle(h); return false; } W to = Root + L"\\" + all[i].Path; have[i] = IsFile(to) && (same || FileMatches(to, all[i])); if (!have[i]) need[all[i].Part] = true; }
 	{
-		if (Stop) { CloseHandle(h); return false; }
-		W to = Root + L"\\" + e.Path; bool there = IsFile(to);
-		// Same version: only bring back what is missing, so edits made in Unreal or in the code are never undone.
-		if (there && (same || FileMatches(to, e))) { done += e.Raw; continue; }
-		if (there && !had.empty() && e.Raw < (4u << 20)) { W old = Root + L"\\Saved\\LauncherBackup\\" + Wide(had) + L"\\" + e.Path; MakeDirs(Parent(old)); CopyFileW(to.c_str(), old.c_str(), TRUE); }
-		MakeDirs(Parent(to)); if (!Extract(h, e, to, done, f.Raw)) { DWORD err = GetLastError(); CloseHandle(h); if (Stop) return false; wchar_t b[64]; swprintf(b, 64, L" (Windows error %lu)", err); return Fail(L"Could not write the game files", L"Writing " + to + L" failed" + b + L". Close Unreal if it is open, check the free space, then try again."); }
+		Closer closer{ data }; if (!GetData(data, need, self)) { CloseHandle(h); return false; }
+		for (size_t i = 0; i < all.size(); i++)
+		{
+			if (Stop) { CloseHandle(h); return false; }
+			const Entry& e = all[i]; W to = Root + L"\\" + e.Path; if (have[i]) { done += e.Raw; continue; }
+			if (IsFile(to) && !had.empty() && e.Raw < (4u << 20)) { W old = Root + L"\\Saved\\LauncherBackup\\" + Wide(had) + L"\\" + e.Path; MakeDirs(Parent(old)); CopyFileW(to.c_str(), old.c_str(), TRUE); }
+			MakeDirs(Parent(to)); SetLastError(0);
+			if (!Extract(e.Part ? data[e.Part].File : h, e, to, done, f.Raw))
+			{
+				DWORD err = GetLastError(); CloseHandle(h); if (Stop) return false;
+				if (!err && e.Part) { W bad = data[e.Part].Path; if (data[e.Part].Fetched) { CloseHandle(data[e.Part].File); data[e.Part].File = INVALID_HANDLE_VALUE; DeleteFileW(bad.c_str()); } return Fail(L"A game file is damaged", bad + L" does not add up. Try again, or download the game again."); }
+				wchar_t b[64]; swprintf(b, 64, L" (Windows error %lu)", err); return Fail(L"Could not write the game files", L"Writing " + to + L" failed" + b + L". Close Unreal if it is open, check the free space, then try again.");
+			}
+		}
 	}
+	// Everything is unpacked now, so the downloaded copies can go, also those a stopped run left behind.
+	for (size_t i = 1; i < data.size(); i++) { W d = Root + L"\\Saved\\Download\\" + data[i].Name; DeleteFileW(d.c_str()); DeleteFileW((d + L".part").c_str()); }
 	CloseHandle(h); if (!same) SetState("payload", id); return true;
 }
 

@@ -4,14 +4,17 @@ A solo night mission seen through a body camera. Unreal Engine 5.9, C++.
 
 ## Download
 
-**[Download Blackfern.exe](https://github.com/idkiforgatit/blackfern/releases/latest/download/Blackfern.exe)** (376 MiB, Windows)
+**[Download Blackfern.exe](https://github.com/idkiforgatit/blackfern/raw/refs/heads/main/Blackfern.exe)** (under 1 MB, Windows)
+
+It downloads the rest of the game by itself (393 MB) the first time you run it. To get everything in one go instead, choose
+**Code > Download ZIP** at the top of this page, extract the whole ZIP, and run `Blackfern.exe` from the extracted folder.
 
 1. Install Unreal Engine 5.9 from the Epic Games Launcher, and Visual Studio 2022 (17.14 or newer) or 2026 with
    **Game development with C++** ticked.
 2. Run `Blackfern.exe`. If the browser says the file is not commonly downloaded, choose **Keep**. If Windows warns about
    an unknown publisher, choose **More info > Run anyway**: the file is not signed.
-3. Leave it running. The first run compiles the code and builds the map in Unreal, which takes a long time. Then the game
-   opens at the main menu. Later runs are much faster.
+3. Leave it running. The first run downloads the game files, compiles the code and builds the map in Unreal, which takes a
+   long time. Then the game opens at the main menu. Later runs are much faster.
 
 If a step fails, press **Copy errors** in the launcher: it copies what Unreal reported.
 
@@ -60,8 +63,8 @@ standalone game. The first run takes a long time. Later runs go almost straight 
 
 ### By hand
 
-This repository holds the code only. The models, textures and sounds are inside `Blackfern.exe`: run it once, and the whole
-project is in `%LOCALAPPDATA%\Blackfern`. Then:
+The models, textures and sounds are packed in `data`, and `Blackfern.exe` unpacks them: run it once, and the whole project is
+in `%LOCALAPPDATA%\Blackfern`. Then:
 
 1. Right-click `Blackfern.uproject` and choose **Generate Visual Studio project files**.
 2. Open `Blackfern.sln` and build **Development Editor / Win64**.
