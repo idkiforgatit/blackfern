@@ -19,15 +19,15 @@ using namespace BFCore;
 
 namespace
 {
-	const TCHAR* ClipNames[] = {TEXT("Idle"), TEXT("Walk"), TEXT("Charge"), TEXT("Attack"), TEXT("Stagger"), TEXT("Death"), TEXT("Rise")};
+	const TCHAR* MiredClipNames[] = {TEXT("Idle"), TEXT("Walk"), TEXT("Charge"), TEXT("Attack"), TEXT("Stagger"), TEXT("Death"), TEXT("Rise")};
 	/** Ground speed of each walk and charge loop in cm/s, measured from the motion capture (SourceArt/tools/anim_z.py). */
-	const float WalkSpeeds[] = {50.f, 73.f, 67.f}, ChargeSpeeds[] = {99.f, 74.f, 64.f};
-	struct FLimb { const TCHAR* A; const TCHAR* B; float R; EZone Zone; };
-	const FLimb Limbs[] = {
+	const float MiredWalkSpeeds[] = {50.f, 73.f, 67.f}, MiredChargeSpeeds[] = {99.f, 74.f, 64.f};
+	struct FMiredLimb { const TCHAR* A; const TCHAR* B; float R; EZone Zone; };
+	const FMiredLimb MiredLimbs[] = {
 		{TEXT("spine_01"), TEXT("neck_01"), 16.f, EZone::Torso}, {TEXT("pelvis"), TEXT("spine_02"), 15.f, EZone::Torso},
 		{TEXT("upperarm_l"), TEXT("lowerarm_l"), 6.5f, EZone::Limb}, {TEXT("lowerarm_l"), TEXT("hand_l"), 5.5f, EZone::Limb}, {TEXT("upperarm_r"), TEXT("lowerarm_r"), 6.5f, EZone::Limb}, {TEXT("lowerarm_r"), TEXT("hand_r"), 5.5f, EZone::Limb},
 		{TEXT("thigh_l"), TEXT("calf_l"), 9.f, EZone::Limb}, {TEXT("calf_l"), TEXT("foot_l"), 7.f, EZone::Limb}, {TEXT("thigh_r"), TEXT("calf_r"), 9.f, EZone::Limb}, {TEXT("calf_r"), TEXT("foot_r"), 7.f, EZone::Limb}};
-	FV3 V3(const FVector& V) { return {float(V.X), float(V.Y), float(V.Z)}; }
+	FV3 ToFV3(const FVector& V) { return {float(V.X), float(V.Y), float(V.Z)}; }
 }
 
 ABFZombie::ABFZombie()
@@ -56,10 +56,10 @@ void ABFZombie::Setup(int32 InVariant, bool bDormant)
 {
 	Variant = FMath::Clamp(InVariant, 0, 2);
 	const FString Name = FString::Printf(TEXT("SK_Mired_%c"), TCHAR(TEXT('A') + Variant));
-	WalkClipSpeed = WalkSpeeds[Variant]; ChargeClipSpeed = ChargeSpeeds[Variant];
+	WalkClipSpeed = MiredWalkSpeeds[Variant]; ChargeClipSpeed = MiredChargeSpeeds[Variant];
 	if (USkeletalMesh* M = BFAssets::Load<USkeletalMesh>(TEXT("Mired"), Name)) { GetMesh()->SetSkeletalMesh(M); }
 	else { UE_LOG(LogBlackfern, Error, TEXT("Missing %s. Run Content/Python/build_blackfern.py."), *Name); }
-	for (const TCHAR* C : ClipNames)
+	for (const TCHAR* C : MiredClipNames)
 	{
 		if (UAnimSequence* S = BFAssets::Load<UAnimSequence>(TEXT("Mired"), FString::Printf(TEXT("A_Mired_%c_%s"), TCHAR(TEXT('A') + Variant), C))) { Clips.Add(FName(C), S); }
 	}
@@ -214,11 +214,11 @@ float ABFZombie::TraceBody(const FVector& From, const FVector& Dir, float MaxDis
 	const FVector Head = GetMesh()->GetBoneLocation(TEXT("head"));
 	const FVector Neck = GetMesh()->GetBoneLocation(TEXT("neck_01"));
 	const FVector Crown = Head + (Head - Neck).GetSafeNormal() * 11.f * S;
-	const float H = RayCapsule(V3(From), V3(Dir), V3(Head + (Crown - Head) * 0.35f), V3(Crown), 10.f * S, MaxDist);
+	const float H = RayCapsule(ToFV3(From), ToFV3(Dir), ToFV3(Head + (Crown - Head) * 0.35f), ToFV3(Crown), 10.f * S, MaxDist);
 	if (H >= 0.f) { Best = H; OutZone = EZone::Head; OutBone = TEXT("head"); }
-	for (const FLimb& L : Limbs)
+	for (const FMiredLimb& L : MiredLimbs)
 	{
-		const float T = RayCapsule(V3(From), V3(Dir), V3(GetMesh()->GetBoneLocation(L.A)), V3(GetMesh()->GetBoneLocation(L.B)), L.R * S, MaxDist);
+		const float T = RayCapsule(ToFV3(From), ToFV3(Dir), ToFV3(GetMesh()->GetBoneLocation(L.A)), ToFV3(GetMesh()->GetBoneLocation(L.B)), L.R * S, MaxDist);
 		// The skull wins ties, so shots through a raised arm still count as headshots when lined up.
 		if (T >= 0.f && (Best < 0.f || (T < Best && !(OutZone == EZone::Head && Best - T < 14.f)))) { Best = T; OutZone = L.Zone; OutBone = L.A; }
 	}

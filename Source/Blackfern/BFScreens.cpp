@@ -24,9 +24,9 @@
 
 namespace
 {
-	const FLinearColor Ink(0.80f, 0.82f, 0.80f), Dim(0.42f, 0.45f, 0.44f), Signal(0.90f, 0.25f, 0.05f);
-	const FSlateBrush* White() { static const FSlateColorBrush B(FLinearColor::White); return &B; }
-	FSlateFontInfo Font(const TCHAR* Face, int32 Size, int32 Spacing = 0) { FSlateFontInfo F = FCoreStyle::GetDefaultFontStyle(Face, Size); F.LetterSpacing = Spacing; return F; }
+	const FLinearColor BFInk(0.80f, 0.82f, 0.80f), BFInkDim(0.42f, 0.45f, 0.44f), BFInkSignal(0.90f, 0.25f, 0.05f);
+	const FSlateBrush* BFWhite() { static const FSlateColorBrush B(FLinearColor::White); return &B; }
+	FSlateFontInfo BFFont(const TCHAR* Face, int32 Size, int32 Spacing = 0) { FSlateFontInfo F = FCoreStyle::GetDefaultFontStyle(Face, Size); F.LetterSpacing = Spacing; return F; }
 }
 
 // ---------------------------------------------------------------------------- overlay
@@ -48,7 +48,7 @@ FText SBFHud::Heading() const
 	const float H = FMath::Fmod(float(P->GetActorRotation().Yaw) + 450.f, 360.f); return FText::FromString(FString::Printf(TEXT("HDG %03d %s"), int32(H), N[int32(H / 45.f + 0.5f) % 8]));
 }
 FText SBFHud::AmmoText() const { const ABFCharacter* P = Player(); return P ? FText::FromString(FString::Printf(TEXT("%d / %d"), P->GetPistol().Loaded(), P->GetPistol().Reserve)) : FText::GetEmpty(); }
-FSlateColor SBFHud::AmmoColor() const { const ABFCharacter* P = Player(); const float A = P ? FMath::Clamp(P->AmmoShown, 0.f, 1.f) : 0.f; const bool bLow = P && P->GetPistol().Loaded() <= 3; return FSlateColor((bLow ? Signal : Ink).CopyWithNewOpacity(A)); }
+FSlateColor SBFHud::AmmoColor() const { const ABFCharacter* P = Player(); const float A = P ? FMath::Clamp(P->AmmoShown, 0.f, 1.f) : 0.f; const bool bLow = P && P->GetPistol().Loaded() <= 3; return FSlateColor((bLow ? BFInkSignal : BFInk).CopyWithNewOpacity(A)); }
 FSlateColor SBFHud::Fade() const { const ABFGameMode* G = Game(); return FSlateColor(FLinearColor(0.f, 0.f, 0.f, G ? FMath::Square(G->EndFade()) * 0.86f : 0.f)); }
 FText SBFHud::PromptText() const
 {
@@ -64,35 +64,35 @@ void SBFHud::Construct(const FArguments& InArgs)
 	ChildSlot
 	[
 		SNew(SOverlay).Visibility(this, &SBFHud::InPlay)
-		+ SOverlay::Slot()[SNew(SImage).Image(White()).ColorAndOpacity(this, &SBFHud::Fade)]
+		+ SOverlay::Slot()[SNew(SImage).Image(BFWhite()).ColorAndOpacity(this, &SBFHud::Fade)]
 		// device stamp, burned into the picture the way a recorder writes it
 		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0.f, 34.f, 44.f, 0.f)
 		[
 			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(Font(TEXT("Mono"), 15)).ColorAndOpacity(Ink).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(this, &SBFHud::Stamp)]
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(Font(TEXT("Mono"), 15)).ColorAndOpacity(Ink).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(LOCTEXT("Unit", "BLACKFERN SAR  CAM 04"))]
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(Font(TEXT("Mono"), 13)).ColorAndOpacity(Dim).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(this, &SBFHud::Heading)]
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(Font(TEXT("Mono"), 12)).ColorAndOpacity_Lambda([this]() { return FSlateColor(Signal.CopyWithNewOpacity(FMath::Frac(FApp::GetCurrentTime() - Start) < 0.55 ? 1.f : 0.25f)); }).Text(LOCTEXT("Rec", "REC"))]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 15)).ColorAndOpacity(BFInk).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(this, &SBFHud::Stamp)]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 15)).ColorAndOpacity(BFInk).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(LOCTEXT("Unit", "BLACKFERN SAR  CAM 04"))]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 13)).ColorAndOpacity(BFInkDim).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(this, &SBFHud::Heading)]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 12)).ColorAndOpacity_Lambda([this]() { return FSlateColor(BFInkSignal.CopyWithNewOpacity(FMath::Frac(FApp::GetCurrentTime() - Start) < 0.55 ? 1.f : 0.25f)); }).Text(LOCTEXT("Rec", "REC"))]
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(44.f, 34.f, 0.f, 0.f)
 		[
-			SNew(SBox).WidthOverride(430.f)[SNew(STextBlock).AutoWrapText(true).Font(Font(TEXT("Regular"), 13)).ColorAndOpacity(Dim).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text_Lambda([this]() { const ABFGameMode* G = Game(); return G ? G->Objective() : FText::GetEmpty(); })]
+			SNew(SBox).WidthOverride(430.f)[SNew(STextBlock).AutoWrapText(true).Font(BFFont(TEXT("Regular"), 13)).ColorAndOpacity(BFInkDim).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text_Lambda([this]() { const ABFGameMode* G = Game(); return G ? G->Objective() : FText::GetEmpty(); })]
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0.f, 0.f, 0.f, 92.f)
 		[
-			SNew(SBox).MaxDesiredWidth(820.f)[SNew(STextBlock).AutoWrapText(true).Justification(ETextJustify::Center).Font(Font(TEXT("Regular"), 17)).ColorAndOpacity(Ink).ShadowOffset(FVector2D(1.5f, 1.5f)).ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.9f)).Text_Lambda([this]() { const ABFGameMode* G = Game(); return G && UBFSettings::Get()->bCaptions ? G->Caption() : FText::GetEmpty(); })]
+			SNew(SBox).MaxDesiredWidth(820.f)[SNew(STextBlock).AutoWrapText(true).Justification(ETextJustify::Center).Font(BFFont(TEXT("Regular"), 17)).ColorAndOpacity(BFInk).ShadowOffset(FVector2D(1.5f, 1.5f)).ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.9f)).Text_Lambda([this]() { const ABFGameMode* G = Game(); return G && UBFSettings::Get()->bCaptions ? G->Caption() : FText::GetEmpty(); })]
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0.f, 250.f, 0.f, 0.f)
 		[
 			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[SNew(STextBlock).Font(Font(TEXT("Regular"), 15)).ColorAndOpacity(Ink).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(this, &SBFHud::PromptText)]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[SNew(STextBlock).Font(BFFont(TEXT("Regular"), 15)).ColorAndOpacity(BFInk).ShadowOffset(Sh).ShadowColorAndOpacity(ShC).Text(this, &SBFHud::PromptText)]
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 8.f)
 			[
-				SNew(SBox).HeightOverride(3.f).WidthOverride_Lambda([this]() { const ABFCharacter* P = Player(); return FOptionalSize(P ? 180.f * FMath::Clamp(P->GetHoldAlpha(), 0.f, 1.f) : 0.f); })[SNew(SImage).Image(White()).ColorAndOpacity(Signal)]
+				SNew(SBox).HeightOverride(3.f).WidthOverride_Lambda([this]() { const ABFCharacter* P = Player(); return FOptionalSize(P ? 180.f * FMath::Clamp(P->GetHoldAlpha(), 0.f, 1.f) : 0.f); })[SNew(SImage).Image(BFWhite()).ColorAndOpacity(BFInkSignal)]
 			]
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0.f, 0.f, 48.f, 40.f)
-		[SNew(STextBlock).Font(Font(TEXT("Mono"), 18)).ColorAndOpacity(this, &SBFHud::AmmoColor).ShadowOffset(Sh).ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.f)).Text(this, &SBFHud::AmmoText)]
+		[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 18)).ColorAndOpacity(this, &SBFHud::AmmoColor).ShadowOffset(Sh).ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.f)).Text(this, &SBFHud::AmmoText)]
 	];
 }
 
@@ -103,9 +103,9 @@ void SBFMenu::Construct(const FArguments& InArgs)
 	ChildSlot
 	[
 		SNew(SOverlay)
-		+ SOverlay::Slot()[SNew(SImage).Image(White()).ColorAndOpacity_Lambda([this]() { const bool bEnd = Current == EBFPage::Dead || Current == EBFPage::Won; return FSlateColor(FLinearColor(0.f, 0.f, 0.f, bEnd ? 0.70f : (Current == EBFPage::Main ? 0.18f : 0.62f))); })]
+		+ SOverlay::Slot()[SNew(SImage).Image(BFWhite()).ColorAndOpacity_Lambda([this]() { const bool bEnd = Current == EBFPage::Dead || Current == EBFPage::Won; return FSlateColor(FLinearColor(0.f, 0.f, 0.f, bEnd ? 0.70f : (Current == EBFPage::Main ? 0.18f : 0.62f))); })]
 		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(110.f, 60.f, 0.f, 60.f)[SAssignNew(Holder, SBox)]
-		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0.f, 0.f, 48.f, 36.f)[SNew(STextBlock).Font(Font(TEXT("Mono"), 11)).ColorAndOpacity(Dim).Text(LOCTEXT("MenuStamp", "CAM 02  LAST SIGNAL 01:46:32"))]
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0.f, 0.f, 48.f, 36.f)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 11)).ColorAndOpacity(BFInkDim).Text(LOCTEXT("MenuStamp", "CAM 02  LAST SIGNAL 01:46:32"))]
 	];
 	Show(EBFPage::None);
 }
@@ -127,8 +127,8 @@ FReply SBFMenu::OnKeyDown(const FGeometry&, const FKeyEvent& Key)
 	return FReply::Unhandled();
 }
 
-TSharedRef<SWidget> SBFMenu::Title(const FText& Text, int32 Size) { return SNew(STextBlock).Font(Font(TEXT("Bold"), Size, Size > 40 ? 140 : 20)).ColorAndOpacity(Ink).Text(Text); }
-TSharedRef<SWidget> SBFMenu::Body(const FText& Text, float Width) { return SNew(SBox).WidthOverride(Width)[SNew(STextBlock).AutoWrapText(true).LineHeightPercentage(1.25f).Font(Font(TEXT("Regular"), 14)).ColorAndOpacity(FLinearColor(0.62f, 0.65f, 0.63f)).Text(Text)]; }
+TSharedRef<SWidget> SBFMenu::Title(const FText& Text, int32 Size) { return SNew(STextBlock).Font(BFFont(TEXT("Bold"), Size, Size > 40 ? 140 : 20)).ColorAndOpacity(BFInk).Text(Text); }
+TSharedRef<SWidget> SBFMenu::Body(const FText& Text, float Width) { return SNew(SBox).WidthOverride(Width)[SNew(STextBlock).AutoWrapText(true).LineHeightPercentage(1.25f).Font(BFFont(TEXT("Regular"), 14)).ColorAndOpacity(FLinearColor(0.62f, 0.65f, 0.63f)).Text(Text)]; }
 
 TSharedRef<SWidget> SBFMenu::Button(const FText& Text, FAction Action)
 {
@@ -138,8 +138,8 @@ TSharedRef<SWidget> SBFMenu::Button(const FText& Text, FAction Action)
 	const TWeakPtr<SButton> W = B;
 	auto Lit = [W]() { const TSharedPtr<SButton> P = W.Pin(); return P && (P->IsHovered() || P->HasKeyboardFocus()); };
 	B->SetContent(SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).HeightOverride(20.f).WidthOverride_Lambda([Lit]() { return FOptionalSize(Lit() ? 4.f : 0.f); })[SNew(SImage).Image(White()).ColorAndOpacity(Signal)]]
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Margin_Lambda([Lit]() { return FMargin(Lit() ? 14.f : 0.f, 0.f, 0.f, 0.f); }).Font(Font(TEXT("Regular"), 21)).ColorAndOpacity_Lambda([Lit]() { return FSlateColor(Lit() ? FLinearColor::White : FLinearColor(0.66f, 0.68f, 0.67f)); }).Text(Text)]);
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).HeightOverride(20.f).WidthOverride_Lambda([Lit]() { return FOptionalSize(Lit() ? 4.f : 0.f); })[SNew(SImage).Image(BFWhite()).ColorAndOpacity(BFInkSignal)]]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Margin_Lambda([Lit]() { return FMargin(Lit() ? 14.f : 0.f, 0.f, 0.f, 0.f); }).Font(BFFont(TEXT("Regular"), 21)).ColorAndOpacity_Lambda([Lit]() { return FSlateColor(Lit() ? FLinearColor::White : FLinearColor(0.66f, 0.68f, 0.67f)); }).Text(Text)]);
 	return B;
 }
 
@@ -148,24 +148,24 @@ TSharedRef<SWidget> SBFMenu::Slider(const FText& Label, float Min, float Max, fl
 	auto Changed = [this, Min, Max, Value](float V) { *Value = FMath::Lerp(Min, Max, V); if (ABFPlayerController* PC = Owner.Get()) { UBFSettings::Get()->Apply(PC->GetWorld()); if (ABFCharacter* C = Cast<ABFCharacter>(PC->GetPawn())) { C->ApplyOptions(); } } };
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(Font(TEXT("Regular"), 15)).ColorAndOpacity(Ink).Text(Label)]]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(260.f)[SNew(SSlider).Value((*Value - Min) / (Max - Min)).StepSize(0.02f).SliderBarColor(Dim).SliderHandleColor(Signal).OnValueChanged_Lambda(Changed)]]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16.f, 0.f)[SNew(STextBlock).Font(Font(TEXT("Mono"), 13)).ColorAndOpacity(Dim).Text_Lambda([Value]() { return FText::FromString(FString::Printf(TEXT("%.2f"), *Value)); })]]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f, 0.f, 11.f)[SNew(STextBlock).Font(Font(TEXT("Regular"), 10)).ColorAndOpacity(Dim).Text(Hint)];
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(BFFont(TEXT("Regular"), 15)).ColorAndOpacity(BFInk).Text(Label)]]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(260.f)[SNew(SSlider).Value((*Value - Min) / (Max - Min)).StepSize(0.02f).SliderBarColor(BFInkDim).SliderHandleColor(BFInkSignal).OnValueChanged_Lambda(Changed)]]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16.f, 0.f)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 13)).ColorAndOpacity(BFInkDim).Text_Lambda([Value]() { return FText::FromString(FString::Printf(TEXT("%.2f"), *Value)); })]]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f, 0.f, 11.f)[SNew(STextBlock).Font(BFFont(TEXT("Regular"), 10)).ColorAndOpacity(BFInkDim).Text(Hint)];
 }
 
 TSharedRef<SWidget> SBFMenu::Toggle(const FText& Label, bool* Value)
 {
 	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(Font(TEXT("Regular"), 15)).ColorAndOpacity(Ink).Text(Label)]]
-		+ SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(FCoreStyle::Get(), "NoBorder").OnClicked_Lambda([Value]() { *Value = !*Value; return FReply::Handled(); })[SNew(STextBlock).Font(Font(TEXT("Mono"), 15)).ColorAndOpacity_Lambda([Value]() { return FSlateColor(*Value ? Signal : Dim); }).Text_Lambda([Value]() { return *Value ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"); })]];
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(BFFont(TEXT("Regular"), 15)).ColorAndOpacity(BFInk).Text(Label)]]
+		+ SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(FCoreStyle::Get(), "NoBorder").OnClicked_Lambda([Value]() { *Value = !*Value; return FReply::Handled(); })[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 15)).ColorAndOpacity_Lambda([Value]() { return FSlateColor(*Value ? BFInkSignal : BFInkDim); }).Text_Lambda([Value]() { return *Value ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"); })]];
 }
 
 TSharedRef<SWidget> SBFMenu::Row(const FText& Key, const FText& Does)
 {
 	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(Font(TEXT("Mono"), 13)).ColorAndOpacity(Signal).Text(Key)]]
-		+ SHorizontalBox::Slot().AutoWidth()[SNew(STextBlock).Font(Font(TEXT("Regular"), 14)).ColorAndOpacity(Ink).Text(Does)];
+		+ SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 13)).ColorAndOpacity(BFInkSignal).Text(Key)]]
+		+ SHorizontalBox::Slot().AutoWidth()[SNew(STextBlock).Font(BFFont(TEXT("Regular"), 14)).ColorAndOpacity(BFInk).Text(Does)];
 }
 
 TSharedRef<SWidget> SBFMenu::Build(EBFPage Page)
@@ -199,8 +199,8 @@ TSharedRef<SWidget> SBFMenu::Build(EBFPage Page)
 		Add(Slider(LOCTEXT("Bright", "Brightness"), -1.5f, 2.5f, &S->Brightness, LOCTEXT("BrightH", "Exposure, in stops")));
 		Add(Slider(LOCTEXT("Vol", "Volume"), 0.f, 1.f, &S->Volume, LOCTEXT("VolH", "Everything")));
 		Add(SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(Font(TEXT("Regular"), 15)).ColorAndOpacity(Ink).Text(LOCTEXT("Quality", "Graphics quality"))]]
-			+ SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(FCoreStyle::Get(), "NoBorder").OnClicked_Lambda([this, S]() { S->Quality = (S->Quality + 1) % 4; if (Owner.IsValid()) { S->ApplyQuality(Owner->GetWorld()); } return FReply::Handled(); })[SNew(STextBlock).Font(Font(TEXT("Mono"), 15)).ColorAndOpacity(Signal).Text_Lambda([S]() { static const FText N[] = {LOCTEXT("Q0", "Low"), LOCTEXT("Q1", "Medium"), LOCTEXT("Q2", "High"), LOCTEXT("Q3", "Epic")}; return N[FMath::Clamp(S->Quality, 0, 3)]; })]]);
+			+ SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(230.f)[SNew(STextBlock).Font(BFFont(TEXT("Regular"), 15)).ColorAndOpacity(BFInk).Text(LOCTEXT("Quality", "Graphics quality"))]]
+			+ SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(FCoreStyle::Get(), "NoBorder").OnClicked_Lambda([this, S]() { S->Quality = (S->Quality + 1) % 4; if (Owner.IsValid()) { S->ApplyQuality(Owner->GetWorld()); } return FReply::Handled(); })[SNew(STextBlock).Font(BFFont(TEXT("Mono"), 15)).ColorAndOpacity(BFInkSignal).Text_Lambda([S]() { static const FText N[] = {LOCTEXT("Q0", "Low"), LOCTEXT("Q1", "Medium"), LOCTEXT("Q2", "High"), LOCTEXT("Q3", "Epic")}; return N[FMath::Clamp(S->Quality, 0, 3)]; })]]);
 		Add(Toggle(LOCTEXT("Caps", "Captions"), &S->bCaptions), 8.f); Add(Toggle(LOCTEXT("Inv", "Invert vertical look"), &S->bInvertY), 8.f);
 		Add(Button(LOCTEXT("SaveBack", "Save and go back"), [S](ABFPlayerController& PC) { S->Store(); PC.Back(); }), 26.f);
 		break;

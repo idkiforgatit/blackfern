@@ -21,7 +21,7 @@
 
 using namespace BFCore;
 
-namespace { const FVector2D Corner[4] = {{135.f, -80.f}, {135.f, 80.f}, {-135.f, -80.f}, {-135.f, 80.f}}; constexpr float TyreR = 40.f; }
+namespace { const FVector2D CarCorners[4] = {{135.f, -80.f}, {135.f, 80.f}, {-135.f, -80.f}, {-135.f, 80.f}}; constexpr float CarTyreR = 40.f; }
 
 ABFCar::ABFCar()
 {
@@ -202,7 +202,7 @@ void ABFCar::Place(float Dt, bool bSnap)
 {
 	const FRotator Flat(0.f, FMath::RadiansToDegrees(Sim.Yaw), 0.f); const FVector Base(Sim.X * 100.f, Sim.Y * 100.f, GetActorLocation().Z);
 	FVector P[4]; float Mean = 0.f;
-	for (int32 i = 0; i < 4; ++i) { const FVector W = Base + Flat.RotateVector(FVector(Corner[i].X, Corner[i].Y, 0.f)); if (!Ground(W, P[i])) { P[i] = W; } Mean += float(P[i].Z) * 0.25f; }
+	for (int32 i = 0; i < 4; ++i) { const FVector W = Base + Flat.RotateVector(FVector(CarCorners[i].X, CarCorners[i].Y, 0.f)); if (!Ground(W, P[i])) { P[i] = W; } Mean += float(P[i].Z) * 0.25f; }
 	const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(float((P[0].Z + P[1].Z - P[2].Z - P[3].Z) * 0.5), 270.f)), Roll = FMath::RadiansToDegrees(FMath::Atan2(float((P[0].Z + P[2].Z - P[1].Z - P[3].Z) * 0.5), 160.f));
 	Up = FVector::CrossProduct(P[0] - P[3], P[1] - P[2]).GetSafeNormal(); if (Up.Z < 0.f) { Up = -Up; } if (Up.IsNearlyZero()) { Up = FVector::UpVector; }
 	if (bSnap) { BodyZ.X = Mean; BodyPitch.X = Pitch; BodyRoll.X = Roll; LastVx = Sim.Vx; }
@@ -212,8 +212,8 @@ void ABFCar::Place(float Dt, bool bSnap)
 	for (int32 i = 0; i < 4; ++i)
 	{
 		const FVector L = GetActorTransform().InverseTransformPosition(P[i]); const float Want = FMath::Clamp(float(L.Z), -16.f, 13.f); WheelZ[i] = bSnap ? Want : FMath::FInterpTo(WheelZ[i], Want, Dt, 24.f);
-		const bool bRight = Corner[i].Y > 0.f;
-		Knuckles[i]->SetRelativeLocationAndRotation(FVector(Corner[i].X, Corner[i].Y, TyreR + WheelZ[i]), FRotator(0.f, (i < 2 ? FMath::RadiansToDegrees(Sim.Steer) : 0.f) + (bRight ? 180.f : 0.f), 0.f));
+		const bool bRight = CarCorners[i].Y > 0.f;
+		Knuckles[i]->SetRelativeLocationAndRotation(FVector(CarCorners[i].X, CarCorners[i].Y, CarTyreR + WheelZ[i]), FRotator(0.f, (i < 2 ? FMath::RadiansToDegrees(Sim.Steer) : 0.f) + (bRight ? 180.f : 0.f), 0.f));
 		Wheels[i]->SetRelativeRotation(FRotator(FMath::Fmod(FMath::RadiansToDegrees(Sim.Wheel), 360.f) * (bRight ? 1.f : -1.f), 0.f, 0.f));
 	}
 	SteerWheel->SetRelativeRotation((FRotationMatrix(FRotator(-24.f, 0.f, 0.f)).ToQuat() * FQuat(FVector::ForwardVector, -Sim.Steer * 5.5f)).Rotator());

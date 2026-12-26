@@ -17,15 +17,15 @@
 #include "Kismet/GameplayStatics.h"
 
 using namespace BFCore;
-namespace { constexpr float TreeLineY = -11900.f; /* north edge of the forest, where the road leaves the trees */ constexpr float Size = 1.95f, RiseTime = 3.4f, StrikeTime = 1.25f, StrikeAt = 0.62f; }
+namespace { constexpr float KingTreeLineY = -11900.f; /* north edge of the forest, where the road leaves the trees */ constexpr float KingSize = 1.95f, KingRiseTime = 3.4f, KingStrikeTime = 1.25f, KingStrikeAt = 0.62f; }
 
 ABFKing::ABFKing()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Base = CreateDefaultSubobject<USceneComponent>(TEXT("Base")); RootComponent = Base;
-	Skin = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Skin")); Skin->SetupAttachment(Base); Skin->SetRelativeRotation(FRotator(0.f, -90.f, 0.f)); Skin->SetRelativeScale3D(FVector(Size)); Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Skin = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Skin")); Skin->SetupAttachment(Base); Skin->SetRelativeRotation(FRotator(0.f, -90.f, 0.f)); Skin->SetRelativeScale3D(FVector(KingSize)); Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Skin->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-	Crown = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Crown")); Crown->SetupAttachment(Base); Crown->SetCollisionEnabled(ECollisionEnabled::NoCollision); Crown->SetWorldScale3D(FVector(Size));
+	Crown = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Crown")); Crown->SetupAttachment(Base); Crown->SetCollisionEnabled(ECollisionEnabled::NoCollision); Crown->SetWorldScale3D(FVector(KingSize));
 }
 
 void ABFKing::BeginPlay()
@@ -57,15 +57,15 @@ void ABFKing::Tick(float Dt)
 	if (Crumbs.Num() == 0 || FVector::Dist2D(Crumbs.Last(), Prey) > 160.f) { Crumbs.Add(Prey); if (Crumbs.Num() > 600) { Crumbs.RemoveAt(0, 100); } }
 	const float Reach = Car ? 3.9f : 2.5f; FVector Want = FVector::ZeroVector; float Target = 0.f;
 
-	if (Do == EDo::Rise) { if (T > RiseTime) { Do = EDo::Hunt; T = 0.f; } }
+	if (Do == EDo::Rise) { if (T > KingRiseTime) { Do = EDo::Hunt; T = 0.f; } }
 	else if (Do == EDo::Strike)
 	{
-		if (!bLanded && T > StrikeAt)
+		if (!bLanded && T > KingStrikeAt)
 		{
 			bLanded = true;
 			if (Dist < Reach + 0.9f && P->IsAlive()) { if (Car) { Car->Batter(9.5f, To * 3.2f); P->Hurt(14.f, GetActorLocation()); } else { P->Hurt(46.f, GetActorLocation()); P->Jolt(4.f); } }
 		}
-		if (T > StrikeTime) { Do = EDo::Hunt; T = 0.f; StrikeWait = Car ? 1.6f : 0.9f; }
+		if (T > KingStrikeTime) { Do = EDo::Hunt; T = 0.f; StrikeWait = Car ? 1.6f : 0.9f; }
 		Want = To; Target = Car ? FMath::Min(Speed, Car->SpeedMs()) : 1.f;
 	}
 	else if (Do == EDo::Halt)
@@ -73,7 +73,7 @@ void ABFKing::Tick(float Dt)
 		// He will not leave the trees by daylight. He watches you go, then the ground takes him back.
 		Want = To; Target = 0.f; if (T > 14.f) { Destroy(); return; }
 	}
-	else if (G->GetMission().bGate && GetActorLocation().Y < TreeLineY) { Do = EDo::Halt; T = 0.f; PlayClip(TEXT("Walk"), true, 0.5f); if (UBFZombieAnim* A = Cast<UBFZombieAnim>(Skin->GetAnimInstance())) { A->SetRate(0.12f); } BFAssets::PlayAt(this, TEXT("KingRoar"), GetActorLocation(), 1.f, 0.85f, 30000.f, 2); }
+	else if (G->GetMission().bGate && GetActorLocation().Y < KingTreeLineY) { Do = EDo::Halt; T = 0.f; PlayClip(TEXT("Walk"), true, 0.5f); if (UBFZombieAnim* A = Cast<UBFZombieAnim>(Skin->GetAnimInstance())) { A->SetRate(0.12f); } BFAssets::PlayAt(this, TEXT("KingRoar"), GetActorLocation(), 1.f, 0.85f, 30000.f, 2); }
 	else if (G->GetMission().Playing())
 	{
 		// On foot he uses the same map as the others; behind the car he runs in its tracks, which are always clear.
@@ -87,13 +87,13 @@ void ABFKing::Tick(float Dt)
 	FVector At = GetActorLocation(); if (!Want.IsNearlyZero()) { At += Want * Speed * 100.f * Dt; SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, Want.Rotation().Yaw, 0.f), Dt, 5.f)); }
 	FHitResult H; FCollisionQueryParams Q(SCENE_QUERY_STAT(BFKingFeet), true, this); Q.AddIgnoredActor(P); if (G->GetCar()) { Q.AddIgnoredActor(G->GetCar()); } if (ABFForest* F = ABFForest::Find(GetWorld())) { Q.AddIgnoredActor(F); }
 	if (GetWorld()->LineTraceSingleByChannel(H, At + FVector(0.f, 0.f, 220.f), At - FVector(0.f, 0.f, 500.f), ECC_Visibility, Q)) { GroundZ = FMath::FInterpTo(GroundZ, float(H.ImpactPoint.Z), Dt, 12.f); }
-	const float Sink = Do == EDo::Halt ? 420.f * Smooth01((T - 8.f) / 6.f) : Do == EDo::Rise ? 300.f * (1.f - Smooth01(FMath::Clamp(T / RiseTime * 1.2f, 0.f, 1.f))) : 0.f;
+	const float Sink = Do == EDo::Halt ? 420.f * Smooth01((T - 8.f) / 6.f) : Do == EDo::Rise ? 300.f * (1.f - Smooth01(FMath::Clamp(T / KingRiseTime * 1.2f, 0.f, 1.f))) : 0.f;
 	SetActorLocation(FVector(At.X, At.Y, GroundZ - Sink));
-	if (Do == EDo::Hunt) { PlayClip(TEXT("Charge"), true, 0.3f); if (UBFZombieAnim* A = Cast<UBFZombieAnim>(Skin->GetAnimInstance())) { A->SetRate(FMath::Clamp(Speed / (0.64f * Size), 0.3f, 3.1f)); } }
+	if (Do == EDo::Hunt) { PlayClip(TEXT("Charge"), true, 0.3f); if (UBFZombieAnim* A = Cast<UBFZombieAnim>(Skin->GetAnimInstance())) { A->SetRate(FMath::Clamp(Speed / (0.64f * KingSize), 0.3f, 3.1f)); } }
 
 	// Crown rides on the skull.
 	const FTransform Head = Skin->GetSocketTransform(TEXT("head")); const FVector Neck = Skin->GetBoneLocation(TEXT("neck_01")); const FVector Up = (Head.GetLocation() - Neck).GetSafeNormal();
-	Crown->SetWorldLocationAndRotation(Head.GetLocation() + Up * 10.f * Size, FRotationMatrix::MakeFromZX(Up, GetActorForwardVector()).Rotator());
+	Crown->SetWorldLocationAndRotation(Head.GetLocation() + Up * 10.f * KingSize, FRotationMatrix::MakeFromZX(Up, GetActorForwardVector()).Rotator());
 
 	StepTimer += Speed * Dt;
 	if (StepTimer > 1.9f && Do != EDo::Rise)

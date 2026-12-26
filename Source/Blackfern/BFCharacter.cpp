@@ -25,11 +25,11 @@
 
 namespace
 {
-	constexpr float WalkSpeed = 205.f, AimSpeed = 125.f, SprintSpeed = 460.f, CrouchSpeed = 105.f;
+	constexpr float BodyWalkSpeed = 205.f, BodyAimSpeed = 125.f, BodySprintSpeed = 460.f, BodyCrouchSpeed = 105.f;
 	/** Pistol grip relative to the camera (cm): hip-ready, aimed, and lowered. */
-	const FVector HipPos(40.f, 4.5f, -4.2f), AimPos(38.f, 0.f, -7.4f), LowPos(37.f, 5.f, -15.f);
+	const FVector PistolHipPos(40.f, 4.5f, -4.2f), PistolAimPos(38.f, 0.f, -7.4f), PistolLowPos(37.f, 5.f, -15.f);
 	/** Before the lens shader bends the picture; about 108 and 95 degrees across afterwards. */
-	constexpr float BodyFov = 112.f, AimFov = 99.5f;
+	constexpr float BodyCamFov = 112.f, BodyCamAimFov = 99.5f;
 }
 
 ABFCharacter::ABFCharacter()
@@ -38,7 +38,7 @@ ABFCharacter::ABFCharacter()
 	bUseControllerRotationYaw = false;
 	GetCapsuleComponent()->InitCapsuleSize(30.f, 90.f);
 	UCharacterMovementComponent* Move = GetCharacterMovement();
-	Move->MaxWalkSpeed = WalkSpeed; Move->MaxAcceleration = 900.f; Move->BrakingDecelerationWalking = 700.f; Move->GroundFriction = 5.f;
+	Move->MaxWalkSpeed = BodyWalkSpeed; Move->MaxAcceleration = 900.f; Move->BrakingDecelerationWalking = 700.f; Move->GroundFriction = 5.f;
 	Move->MaxStepHeight = 42.f; Move->SetWalkableFloorAngle(48.f); Move->JumpZVelocity = 320.f; Move->AirControl = 0.05f;
 
 	ChestMount = CreateDefaultSubobject<USceneComponent>(TEXT("ChestMount"));
@@ -47,7 +47,7 @@ ABFCharacter::ABFCharacter()
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("BodyCamera"));
 	Camera->SetupAttachment(ChestMount);
 	Camera->bUsePawnControlRotation = false;
-	Camera->SetFieldOfView(BodyFov);
+	Camera->SetFieldOfView(BodyCamFov);
 	WeaponRoot = CreateDefaultSubobject<USceneComponent>(TEXT("WeaponRoot"));
 	WeaponRoot->SetupAttachment(ChestMount);
 	LeftHand = CreateDefaultSubobject<USceneComponent>(TEXT("LeftHand"));
@@ -234,7 +234,7 @@ void ABFCharacter::UpdateMovement(float Dt)
 	if (bSprint && Speed2D > 220.f) { Stamina -= Dt * 0.115f; } else { Stamina += Dt * (Speed2D < 20.f ? 0.13f : 0.075f); }
 	Stamina = FMath::Clamp(Stamina, 0.f, 1.f);
 	if (Stamina <= 0.f) { bExhausted = true; } else if (Stamina > 0.3f) { bExhausted = false; }
-	float Max = bSprint ? SprintSpeed : (bCrouch ? CrouchSpeed : (bAim ? AimSpeed : WalkSpeed));
+	float Max = bSprint ? BodySprintSpeed : (bCrouch ? BodyCrouchSpeed : (bAim ? BodyAimSpeed : BodyWalkSpeed));
 	if (bWet) { Max *= 0.72f; }
 	if (Health < 35.f) { Max *= 0.88f; }
 	if (MoveAxis.X < 0.f) { Max *= 0.78f; }
@@ -307,7 +307,7 @@ void ABFCharacter::UpdateCamera(float Dt)
 	ChestMount->SetRelativeLocation(FVector(10.f, FMath::FInterpTo(Cur.Y, Lean * 24.f, Dt, 9.f), IsAlive() ? FMath::FInterpTo(Cur.Z, Height, Dt, 7.f) : Height));
 	Camera->SetRelativeLocationAndRotation(Off, FRotator(CamPitch, 0.f, Lean * 9.f) + Rot);
 	AimBlend = FMath::FInterpTo(AimBlend, bAim && !Pistol.IsReloading() ? 1.f : 0.f, Dt, 8.5f);
-	Camera->SetFieldOfView(BFAssets::LensFov(FMath::Lerp(BodyFov, AimFov, AimBlend), UBFSettings::Get()->LensEffect));
+	Camera->SetFieldOfView(BFAssets::LensFov(FMath::Lerp(BodyCamFov, BodyCamAimFov, AimBlend), UBFSettings::Get()->LensEffect));
 }
 
 void ABFCharacter::UpdateWeapon(float Dt)
@@ -325,8 +325,8 @@ void ABFCharacter::UpdateWeapon(float Dt)
 	const float Steady = FMath::Lerp(1.f, 0.32f, AimBlend) * FMath::Lerp(2.1f, 1.f, Stamina) * (Health < 35.f ? 1.6f : 1.f), Ph = StepPhase * UE_PI, Walk = FMath::Clamp(StrideSpeed / 200.f, 0.f, 1.6f);
 	const float NX = BFCore::Noise1(Clock * 0.8f, 11) * 0.75f + BFCore::Noise1(Clock * 6.f, 12) * 0.13f, NY = BFCore::Noise1(Clock * 0.74f, 13) * 0.65f + BFCore::Noise1(Clock * 6.7f, 14) * 0.13f;
 
-	FVector Pos = FMath::Lerp(HipPos, AimPos, AimBlend);
-	Pos = FMath::Lerp(Pos, LowPos, LowerBlend);
+	FVector Pos = FMath::Lerp(PistolHipPos, PistolAimPos, AimBlend);
+	Pos = FMath::Lerp(Pos, PistolLowPos, LowerBlend);
 	FRotator Rot(NY * Steady + SwP, NX * Steady + SwY, SwY * 0.8f + FMath::Lerp(-3.f, 0.f, AimBlend));
 	Pos += FVector(0.f, FMath::Sin(Ph) * 0.9f * Walk, -FMath::Abs(FMath::Cos(Ph)) * 0.9f * Walk) * FMath::Lerp(1.f, 0.35f, AimBlend);
 	Rot += FRotator(FMath::Cos(Ph * 2.f) * 0.5f * Walk, FMath::Sin(Ph) * 0.8f * Walk, FMath::Sin(Ph) * 0.9f * Walk) * FMath::Lerp(1.f, 0.3f, AimBlend);

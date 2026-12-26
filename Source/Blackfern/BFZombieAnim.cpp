@@ -14,7 +14,7 @@ void UBFZombieAnim::Play(UAnimSequence* Seq, bool bLoop, float Fade, float Rate,
 	Alpha = Prev.Seq ? 0.f : 1.f;
 }
 
-static void Advance(FBFClip& C, float Dt)
+static void AdvanceClip(FBFClip& C, float Dt)
 {
 	if (!C.Seq) { return; }
 	const float Len = FMath::Max(C.Seq->GetPlayLength(), 0.01f);
@@ -25,8 +25,8 @@ static void Advance(FBFClip& C, float Dt)
 void UBFZombieAnim::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
-	Advance(Cur, DeltaSeconds);
-	if (Alpha < 1.f) { Advance(Prev, DeltaSeconds); Alpha = FMath::Min(1.f, Alpha + DeltaSeconds / FadeLen); }
+	AdvanceClip(Cur, DeltaSeconds);
+	if (Alpha < 1.f) { AdvanceClip(Prev, DeltaSeconds); Alpha = FMath::Min(1.f, Alpha + DeltaSeconds / FadeLen); }
 }
 
 void FBFZombieAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
