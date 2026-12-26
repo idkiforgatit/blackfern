@@ -1,21 +1,33 @@
 """Builds the whole game content: textures, materials, meshes, creatures, sounds and the map.
 Run from Tools > Build Blackfern. Safe to run again: finished assets are kept unless their source file changed or FORCE is True.
-Every step is guarded; problems are listed in the log and in Saved/BlackfernBuildReport.txt."""
-import glob, json, os, traceback, unreal, zlib
+Every step is guarded; problems are listed in the log and in Saved/BlackfernBuildReport.txt.
+The work is cut into small pieces with editor frames in between. Unreal finishes its background work and frees memory only
+in those frames: done in one go, the import once needed more memory than the PC had."""
+import glob, json, os, time, traceback, unreal, zlib
 FORCE = False
 ROOT = unreal.SystemLibrary.convert_to_absolute_path(unreal.Paths.project_dir()); SRC = os.path.join(ROOT, "ImportAssets"); G = "/Game/Blackfern"
 EAL, MEL, AT = unreal.EditorAssetLibrary, unreal.MaterialEditingLibrary, unreal.AssetToolsHelpers.get_asset_tools()
-REPORT = []; SAVED = os.path.join(ROOT, "Saved"); STAMPS = {}
+REPORT = []; NOW = [0, 0, ""]; SAVED = os.path.join(ROOT, "Saved"); STAMPS = {}
 def note(t, bad=False): REPORT.append(("PROBLEM  " if bad else "ok       ") + t); (unreal.log_warning if bad else unreal.log)("Blackfern: " + t)
+def trouble(what, x): note("%s: %s [%s]" % (what, str(x).replace("\n", " ")[:400], ", ".join("line %d" % e.lineno for e in traceback.extract_tb(x.__traceback__)[-3:])), True)
 def guard(what, f, *a, **k):
     try: return f(*a, **k)
-    except Exception as x: note("%s: %s [%s]" % (what, str(x).replace("\n", " ")[:400], ", ".join("line %d" % e.lineno for e in traceback.extract_tb(x.__traceback__)[-3:])), True)
+    except Exception as x: trouble(what, x)
 def exists(p): return EAL.does_asset_exist(p)
 def write(name, text):
     os.makedirs(SAVED, exist_ok=True); tmp = os.path.join(SAVED, name + ".part")
     with open(tmp, "w", encoding="utf-8") as f: f.write(text)
     os.replace(tmp, os.path.join(SAVED, name))
-def progress(i, n, what): write("BlackfernProgress.txt", "%d/%d %s" % (i, n, what))
+def progress(i, n, what, more=""): NOW[:] = [i, n, what]; write("BlackfernProgress.txt", "%d/%d %s%s" % (i, n, what, more))
+def pending():
+    """How much Unreal is still doing in the background."""
+    t = getattr(unreal, "BFBuildTools", None); return t.pending_work() if t else 0
+def release():
+    t = getattr(unreal, "BFBuildTools", None)
+    if t: t.release_memory()
+def rest():
+    """Saves, gives Unreal time to finish what it is doing, then frees memory. Use: yield from rest()"""
+    guard("saving", save); yield; guard("freeing memory", release)
 def stamp(src):
     with open(src, "rb") as f: return "%08x" % zlib.crc32(f.read())
 def current(src, asset):
@@ -40,28 +52,28 @@ def task(path, dest, name=None):
     return t
 
 # ------------------------------------------------------------------ textures and sounds
-def textures():
-    todo = []
-    for p in sorted(glob.glob(SRC + "/Textures/*.*")):
-        n = os.path.splitext(os.path.basename(p))[0]
-        if not current(p, "%s/Textures/%s" % (G, n)): todo.append(task(p, G + "/Textures", n)); STAMPS["%s/Textures/%s" % (G, n)] = stamp(p)
-    for i in range(0, len(todo), 12): AT.import_asset_tasks(todo[i:i + 12])
-    n = 0
-    for p in EAL.list_assets(G + "/Textures", False):
-        t = EAL.load_asset(p); s = t.get_name()
-        if s.endswith("_Normal"): keep(t, compression_settings=unreal.TextureCompressionSettings.TC_NORMALMAP, srgb=False, lod_group=unreal.TextureGroup.TEXTUREGROUP_WORLD_NORMAL_MAP)
-        elif s.endswith(("_ORM", "_ORH", "Splat")): keep(t, compression_settings=unreal.TextureCompressionSettings.TC_MASKS, srgb=False)
-        n += 1
-    note("%d textures" % n)
-def sounds():
-    todo = []; n = 0
-    for p in sorted(glob.glob(SRC + "/Sounds/*.wav")):
-        a = G + "/Sounds/" + os.path.basename(p)[:-4]
-        if not current(p, a): todo.append(task(p, G + "/Sounds")); STAMPS[a] = stamp(p)
-    AT.import_asset_tasks(todo)
-    for p in EAL.list_assets(G + "/Sounds", False):
-        s = EAL.load_asset(p); keep(s, looping=s.get_name().endswith(("Loop", "MenuDrone", "ChaseMusic"))); n += 1
-    note("%d sounds" % n)
+def dress_texture(a):
+    t = EAL.load_asset(a); s = t.get_name()
+    if s.endswith("_Normal"): keep(t, compression_settings=unreal.TextureCompressionSettings.TC_NORMALMAP, srgb=False, lod_group=unreal.TextureGroup.TEXTUREGROUP_WORLD_NORMAL_MAP)
+    elif s.endswith(("_ORM", "_ORH", "Splat")): keep(t, compression_settings=unreal.TextureCompressionSettings.TC_MASKS, srgb=False)
+def dress_sound(a):
+    s = EAL.load_asset(a); keep(s, looping=s.get_name().endswith(("Loop", "MenuDrone", "ChaseMusic")))
+def files(step, what, pattern, folder, dress, batch):
+    """Imports a kind of file in small batches. The stamp comes last, so a file counts as done only when it really is."""
+    todo = []; have = 0; every = sorted(glob.glob(SRC + pattern))
+    for p in every:
+        a = "%s/%s/%s" % (G, folder, os.path.splitext(os.path.basename(p))[0]); new = not current(p, a)
+        if new or not STAMPS.get(a): todo.append((p, a, new))
+    for i in range(0, len(todo), batch):
+        part = todo[i:i + batch]; progress(step, STEPS, "%s, %d of %d" % (what, i + len(part), len(todo))); fresh = [task(p, G + "/" + folder, a.split("/")[-1]) for p, a, new in part if new]
+        if fresh: guard("import " + what, AT.import_asset_tasks, fresh)
+        for p, a, new in part:
+            if exists(a): guard(a.split("/")[-1], dress, a); STAMPS[a] = stamp(p)
+        yield from rest()
+    lost = [os.path.basename(p) for p in every if not exists("%s/%s/%s" % (G, folder, os.path.splitext(os.path.basename(p))[0]))]
+    note("%d of %d %s%s" % (len(every) - len(lost), len(every), what, ", missing: " + ", ".join(lost[:12]) if lost else ""), bool(lost))
+def textures(): return files(1, "textures", "/Textures/*.*", "Textures", dress_texture, 4)
+def sounds(): return files(2, "sounds", "/Sounds/*.wav", "Sounds", dress_sound, 12)
 
 # ------------------------------------------------------------------ material graph helper
 class M:
@@ -281,13 +293,22 @@ def materials():
     note("%d material instances" % n)
 
 # ------------------------------------------------------------------ meshes
+NO_FIELD = ("Fern", "Grass", "Sedge", "Heath", "Weed", "FirSmall", "Branch", "Debris", "Card", "Mote", "Water", "Glass", "Screen", "Casing", "Arm_", "Pistol", "Flare", "Stake", "Medkit", "AmmoCase", "Recorder", "Crown", "Steer", "Lamps", "Hills")
+def light_shape(name, m):
+    """Small, thin, see-through and hand-held things need no distance field, the rough shape that Unreal builds for bounced light."""
+    if not any(k in name for k in NO_FIELD): return
+    sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem); b = sub.get_lod_build_settings(m, 0)
+    if b.get_editor_property("distance_field_resolution_scale") != 0.: b.set_editor_property("distance_field_resolution_scale", 0.); sub.set_lod_build_settings(m, 0, b)
 def meshes():
-    man = json.load(open(SRC + "/manifest.json")); done = 0
+    with open(SRC + "/manifest.json") as f: man = json.load(f)
+    done = 0
     for i, (name, e) in enumerate(sorted(man.items())):
-        progress(7, 8, "models, %d of %d" % (i + 1, len(man))); src = "%s/Meshes/%s.glb" % (SRC, name)
-        folder = "Mired" if e["skeletal"] else "Meshes"; dst = "%s/%s/%s" % (G, folder, name)
-        if current(src, dst): done += 1; continue
-        guard("import " + name, one_mesh, name, e, folder, dst); done += exists(dst); STAMPS[dst] = stamp(src)
+        src = "%s/Meshes/%s.glb" % (SRC, name); folder = "Mired" if e["skeletal"] else "Meshes"; dst = "%s/%s/%s" % (G, folder, name); have = current(src, dst)
+        if have and STAMPS.get(dst): done += 1; continue
+        progress(7, STEPS, "models, %d of %d (%s)" % (i + 1, len(man), name))
+        if not have: guard("import " + name, one_mesh, name, e, folder, dst)
+        elif not e["skeletal"]: guard(name + " light shape", lambda: light_shape(name, EAL.load_asset(dst))) # saved by a build that stopped before its stamp
+        done += exists(dst); STAMPS[dst] = stamp(src); yield from rest()
     note("%d of %d meshes" % (done, len(man)), done < len(man))
 def one_mesh(name, e, folder, dst):
     tmp = "%s/_Import/%s" % (G, name)
@@ -328,6 +349,7 @@ def one_mesh(name, e, folder, dst):
             if any(k in name for k in ("Fir", "Fern", "Grass", "Sedge", "Heath", "Weed")): guard("preserve area", lambda: ns.set_editor_property("shape_preservation", unreal.NaniteShapePreservation.PRESERVE_AREA))
             else: guard("exact fallback", lambda: setp(ns, fallback_target=unreal.NaniteFallbackTarget.RELATIVE_ERROR, fallback_relative_error=0.))
             m.set_editor_property("nanite_settings", ns)
+        guard(name + " light shape", light_shape, name, m)
         guard(name + " Nanite", nanite)
         guard(name + " collision", lambda: m.get_editor_property("body_setup").set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE))
     EAL.save_asset(dst); left = [p for p in EAL.list_assets(tmp, True)]
@@ -407,18 +429,52 @@ def lights(L, spawn):
         a = spawn(unreal.SpotLight if l["kind"] == "spot" else unreal.PointLight, l["pos"], l.get("rot", [0, 0, 0])[1], l.get("rot", [0, 0, 0])[0], "Lamp %d" % i); c = a.light_component; c.set_mobility(mv); setp(c, intensity_units=unreal.LightUnits.LUMENS, intensity=l["lumens"], attenuation_radius=l["radius"], light_color=unreal.Color(**dict(zip("rgb", [int(255 * v ** .45) for v in l["color"]])), a=255), volumetric_scattering_intensity=1.5)
         if l.get("station"): a.set_editor_property("tags", [unreal.Name("StationPower")])
         if l["kind"] == "spot": setp(c, inner_cone_angle=l["inner"], outer_cone_angle=l["outer"])
-def main(quiet=False):
-    """quiet: started by Blackfern.exe, which reads the report itself. The report is written last, once everything is saved."""
+ORDER = (("textures", textures), ("sounds", sounds), ("materials", masters), ("terrain material", terrain), ("special materials", specials), ("material instances", materials), ("models", meshes), ("map", level)); STEPS = len(ORDER)
+def build(quiet):
+    """The whole build. Every yield hands over to the editor until its background work is done."""
     REPORT.clear(); STAMPS.clear()
-    steps = (("textures", textures), ("sounds", sounds), ("materials", masters), ("terrain material", terrain), ("special materials", specials), ("material instances", materials), ("meshes", meshes), ("map", level))
     if hasattr(unreal, "BFForest"):
         try:
             with open(os.path.join(SAVED, "BlackfernImported.json"), encoding="utf-8") as f: STAMPS.update(json.load(f))
         except (OSError, ValueError): pass
-        with unreal.ScopedSlowTask(len(steps), "Building Blackfern (the first run takes a while)") as t:
-            t.make_dialog(not quiet)
-            for i, (name, f) in enumerate(steps): progress(i + 1, len(steps), name); t.enter_progress_frame(1., "Blackfern: " + name); guard(name, f); guard("saving " + name, save)
+        for i, (name, f) in enumerate(ORDER):
+            progress(i + 1, STEPS, name)
+            try:
+                g = f()
+                if hasattr(g, "__next__"): yield from g
+            except Exception as x: trouble(name, x)
+            yield from rest()
     else: note("the C++ module is not loaded: compile the project first", True)
     bad = sum(r.startswith("PROBLEM") for r in REPORT); write("BlackfernBuildReport.txt", "\n".join(REPORT) + "\n")
     if not quiet: unreal.EditorDialog.show_message("Blackfern", "Finished with %d problem(s). Details: Saved/BlackfernBuildReport.txt" % bad, unreal.AppMsgType.OK)
+
+# ------------------------------------------------------------------ running it between editor frames
+RUN = globals().get("RUN") or {"work": None} # survives a reload of this file
+PATIENCE = 600. # seconds without any headway before the build goes on without waiting
+def busy():
+    """True while the build should wait. Shows what is left."""
+    n = pending(); now = time.time()
+    RUN["stuck"] = min(RUN["stuck"], n)
+    if n <= RUN["stuck"]: return False # done, apart from tasks that already proved to be stuck
+    if RUN["least"] is None or n < RUN["least"]: RUN.update(least=n, since=now)
+    if now - RUN["shown"] > 1.: RUN["shown"] = now; k = list(NOW); progress(*k, more="; %d background tasks left" % n)
+    if now - RUN["since"] < PATIENCE: return True
+    unreal.log_warning("Blackfern: %d background tasks do not get done, going on without them" % n); RUN["stuck"] = n; return False
+def tick(_dt=0.):
+    """One frame. Unreal also draws frames while an import is running, so this can be called while it is still at work."""
+    if RUN["inside"] or not RUN["work"]: return
+    RUN["inside"] = True
+    try:
+        if busy(): return
+        RUN.update(least=None, since=time.time()); next(RUN["work"])
+    except StopIteration: finish()
+    except Exception as x: trouble("build", x); unreal.log_error(traceback.format_exc()); finish()
+    finally: RUN["inside"] = False
+def finish():
+    RUN["work"] = None; unreal.unregister_slate_post_tick_callback(RUN["handle"])
+    if RUN["done"]: RUN["done"]()
+def main(quiet=False, done=None):
+    """quiet: started by Blackfern.exe, which reads the report itself. done is called when everything is saved."""
+    if RUN["work"]: unreal.log_warning("Blackfern is already being built"); return
+    RUN.update(work=build(quiet), inside=False, least=None, since=time.time(), shown=0., stuck=0, done=done); RUN["handle"] = unreal.register_slate_post_tick_callback(tick)
 if __name__ == "__main__": main()

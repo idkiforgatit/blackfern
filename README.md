@@ -31,9 +31,9 @@ This is an original game. No footage, art, sound, name or code from any other ga
 
 This project was made on a cloud machine without Unreal Engine or a graphics card.
 
-- The C++ was compiled with Unreal 5.9 for the first time by its first player. The compiler stopped at one name clash, which
-  is fixed now. A complete build has **not been confirmed yet**, so expect that something may still need fixing.
-- The build script has only run against a mock of Unreal's Python module. The materials have never been seen in Unreal.
+- The C++ compiles with Unreal 5.9 on a player's PC. The first import there ran out of memory. The import now works in small
+  steps, and `Blackfern.exe` starts Unreal again with gentler settings if it stops. That has **not been confirmed yet**.
+- The materials and the finished map have never been seen in Unreal.
 - The game has **never been played**. Balance, driving feel, lighting and performance all need tuning.
 - What was tested: the engine-free game logic and car model (`Tests/`), the map data (every place can be reached; the
   driverless car follows the road to the station, and on to the end of the moor road), and the syntax of all 43 shader
@@ -45,7 +45,7 @@ This project was made on a cloud machine without Unreal Engine or a graphics car
 ## Set up
 
 You need Windows, Unreal Engine 5.9, the Visual Studio version its release notes ask for (with "Game development with
-C++"), about 30 GB of free space, and a strong DirectX 12 graphics card. How fast it runs has not been measured.
+C++"), about 30 GB of free space, 16 GB of memory (32 GB is better), and a strong DirectX 12 graphics card. How fast it runs has not been measured.
 
 ### The easy way: Blackfern.exe
 

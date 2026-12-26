@@ -30,9 +30,10 @@ def _first_build(_dt):
     if LAUNCHER != "build" and os.path.isfile(MAP): return
     try:
         import build_blackfern
-        build_blackfern.main(quiet=LAUNCHER == "build")
-    finally:
+        build_blackfern.main(quiet=LAUNCHER == "build", done=_close if LAUNCHER == "build" else None)
+    except Exception:
         if LAUNCHER == "build": _close()
+        raise
 
 def _menu():
     entry = unreal.ToolMenuEntry(name="BuildBlackfern", type=unreal.MultiBlockType.MENU_ENTRY); entry.set_label("Build Blackfern")

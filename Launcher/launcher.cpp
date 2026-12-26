@@ -273,8 +273,14 @@ static bool FindEngine()
 // ---------------------------------------------------------------- 3. compile
 static S ErrorLines(const S& log, size_t most)
 {
-	std::vector<S> v; auto all = Lines(log); for (auto& l : all) if (Has(l, ": error") || Has(l, "fatal error") || Has(l, "error C") || Has(l, "error LNK") || Has(l, "Error: ") || Has(l, "ERROR: ") || Has(l, "Unhandled exception") || Has(l, "must be installed")) if (std::find(v.begin(), v.end(), l) == v.end()) v.push_back(l);
-	S o; if (v.empty()) for (size_t i = all.size() > 25 ? all.size() - 25 : 0; i < all.size(); i++) o += all[i] + "\r\n"; else for (size_t i = 0; i < v.size() && i < most; i++) o += v[i] + "\r\n"; return o;
+	std::vector<S> v; auto all = Lines(log); S stack; int depth = 0;
+	for (auto& line : all)
+	{
+		S l = line; for (int i = 0; i < 2 && !l.empty() && l[0] == '[' && l.size() > 1 && (isdigit((unsigned char)l[1]) || l[1] == ' '); i++) { size_t e = l.find(']'); if (e == S::npos) break; l.erase(0, e + 1); } // [time][frame]
+		size_t c = l.find("[Callstack]"); if (c != S::npos && Has(l, "UnknownFunction")) { size_t b = l.find("0x", c), a = b == S::npos ? b : l.find(' ', b), e = l.find('!', c); if (a != S::npos && e != S::npos && a < e && depth++ < 14) stack += (stack.empty() ? "Call stack: " : " < ") + l.substr(a + 1, e - a - 1); continue; }
+		if (Has(l, ": error") || Has(l, "fatal error") || Has(l, "error C") || Has(l, "error LNK") || Has(l, "Error: ") || Has(l, "ERROR: ") || Has(l, "Unhandled exception") || Has(l, "must be installed")) if (std::find(v.begin(), v.end(), l) == v.end()) v.push_back(l);
+	}
+	S o; if (v.empty()) for (size_t i = all.size() > 25 ? all.size() - 25 : 0; i < all.size(); i++) o += all[i] + "\r\n"; else for (size_t i = 0; i < v.size() && i < most; i++) o += v[i] + "\r\n"; return stack.empty() ? o : o + stack + "\r\n";
 }
 static S UnrealLog(DWORD code) { char b[96]; sprintf(b, "UnrealEditor.exe ended with code %lu (0x%08lX).\r\n", code, code); S log = ReadAll(Root + L"\\Saved\\Logs\\Blackfern.log", 4u << 20); return b + (log.empty() ? S("It wrote no log file.\r\n") : ErrorLines(log, 40)); }
 // Unreal replaces a material that does not compile with grey squares and only says so in its log.
@@ -309,9 +315,22 @@ static bool Compile()
 
 // ---------------------------------------------------------------- 4. let Unreal import everything and build the map
 static W MapFile() { return Root + L"\\Content\\Blackfern\\Maps\\L_Blackfern.umap"; }
-static ULONGLONG ReportSeen = 0;
+static ULONGLONG ReportSeen = 0, LeastMemory = 0;
+static u64 Memory(bool total) { MEMORYSTATUSEX m = { sizeof(m) }; GlobalMemoryStatusEx(&m); return total ? m.ullTotalPageFile : m.ullAvailPageFile; } // what Windows can give out: RAM and page file
+static S MemoryLine() { MEMORYSTATUSEX m = { sizeof(m) }; GlobalMemoryStatusEx(&m); char b[200]; sprintf(b, "Memory: %.1f GB RAM. With the page file Windows can give out %.1f GB; the least that was left is %.1f GB.\r\n", m.ullTotalPhys / 1073741824., m.ullTotalPageFile / 1073741824., LeastMemory / 1073741824.); return b; }
+// How careful Unreal has to be: 0 as usual, 1 few shader compilers at a time, 2 also without the shapes for bounced light, which need the most memory.
+static int Care(const S& id) { S v = GetState("care"); return v.compare(0, id.size() + 1, id + ":") == 0 ? std::max(0, std::min(2, atoi(v.c_str() + id.size() + 1))) : 0; }
+static W CareFlags(int care)
+{
+	SYSTEM_INFO n; GetNativeSystemInfo(&n); int cores = std::max(1, (int)n.dwNumberOfProcessors), most = std::max(1, cores / 2), fit = std::max(2, (int)((double)Memory(false) / 1073741824. - 10) / 2), use = std::min(most, care ? 2 : fit); W o;
+	if (use < most) { wchar_t b[220]; swprintf(b, 220, L"[DevOptions.Shaders]:NumUnusedShaderCompilingThreads=%d,[DevOptions.Shaders]:PercentageUnusedShaderCompilingThreads=%d", cores - use, 100 * (cores - use) / cores); o = b; }
+	if (care > 1) for (const wchar_t* k : { L"r.GenerateMeshDistanceFields=False", L"r.MeshCardRepresentation=0", L"r.DynamicGlobalIlluminationMethod=2", L"r.ReflectionMethod=2" }) o += (o.empty() ? L"" : L",") + W(L"[/Script/Engine.RendererSettings]:") + k;
+	return o.empty() ? o : L" -ini:Engine:" + o;
+}
+static int SavedAssets() { S s = ReadAll(Root + L"\\Saved\\BlackfernImported.json"); return (int)std::count(s.begin(), s.end(), '\n'); }
 static void WatchMap()
 {
+	LeastMemory = std::min(LeastMemory, (ULONGLONG)Memory(false));
 	// The report is written last, after everything is saved. If Unreal then hangs while closing, end it.
 	if (!ReportSeen) { if (IsFile(Root + L"\\Saved\\BlackfernBuildReport.txt")) ReportSeen = GetTickCount64(); }
 	else if (GetTickCount64() - ReportSeen > 60000) { Guard g; if (Job) TerminateJobObject(Job, 0); }
@@ -321,13 +340,26 @@ static void WatchMap()
 static bool BuildMap(const S& id)
 {
 	if (IsFile(MapFile()) && GetState("map") == id) { Note(StepMap, L"Done"); return true; }
-	ReportSeen = 0; DeleteFileW((Root + L"\\Saved\\BlackfernProgress.txt").c_str()); DeleteFileW((Root + L"\\Saved\\BlackfernBuildReport.txt").c_str());
-	Tell(L"Unreal is opening to import the game and build the map. Its window closes by itself, so leave it open. This happens once and can take a long time.");
-	Run r = Execute(L"\"" + Engine + L"\\Engine\\Binaries\\Win64\\UnrealEditor.exe\" \"" + Root + L"\\Blackfern.uproject\"", Root, W(), [](const S&) {}, false, L"build", WatchMap);
-	if (Stop) return false;
-	S report = ReadAll(Root + L"\\Saved\\BlackfernBuildReport.txt"), bad; int n = 0; for (auto& l : Lines(report)) if (l.compare(0, 7, "PROBLEM") == 0) { bad += l + "\r\n"; n++; }
-	if (!r.Started) return Fail(L"Could not start Unreal", L"UnrealEditor.exe did not start. Verify the engine in the Epic Games Launcher, then try again.");
-	if (report.empty() || !IsFile(MapFile())) return Fail(L"The map was not built", report.empty() ? L"Unreal closed before it finished. Try again: work already done is kept. If it keeps happening, press Copy errors and paste them to Claude." : L"Unreal finished, but the map is missing. Press Copy errors and paste them to Claude.", bad + UnrealLog(r.Code));
+	S report, bad, earlier; int n = 0; Run r;
+	for (int start = 1;; start++)
+	{
+		int care = Care(id), before = SavedAssets(); ReportSeen = 0; LeastMemory = ~0ull; for (const wchar_t* f : { L"BlackfernProgress.txt", L"BlackfernBuildReport.txt", L"Autosaves\\PackageRestoreData.json" }) if (f[0] == L'B' || start > 1 || !IsFile(MapFile())) DeleteFileW((Root + L"\\Saved\\" + f).c_str()); // the last one makes Unreal ask about the crash before it starts
+		if (start == 1) Tell(L"Unreal is opening to import the game and build the map. Its window closes by itself, so leave it open. This happens once and can take a long time.");
+		else { wchar_t t[220]; swprintf(t, 220, L"Unreal stopped, so it is being started again (start %d). Everything it finished is kept. You can close its crash window.", start); Tell(t); }
+		r = Execute(L"\"" + Engine + L"\\Engine\\Binaries\\Win64\\UnrealEditor.exe\" \"" + Root + L"\\Blackfern.uproject\"" + CareFlags(care), Root, W(), [](const S&) {}, false, L"build", WatchMap);
+		if (Stop) return false;
+		if (!r.Started) return Fail(L"Could not start Unreal", L"UnrealEditor.exe did not start. Verify the engine in the Epic Games Launcher, then try again.");
+		report = ReadAll(Root + L"\\Saved\\BlackfernBuildReport.txt"); if (!report.empty()) break;
+		S at = ReadAll(Root + L"\\Saved\\BlackfernProgress.txt", 4096), sum = MemoryLine() + (at.empty() ? S("It stopped before the import began.\r\n") : "It was working on: " + at + "\r\n"), e; char b[160]; int after = SavedAssets(); bool on = after > before;
+		sprintf(b, "Start %d, care %d, %d assets finished before and %d after.\r\n", start, care, before, after); sum = b + sum; e = earlier + sum + UnrealLog(r.Code); earlier += sum; WriteAll(LogDir() + L"\\map" + std::to_wstring(start) + L".log", e);
+		// Closed by hand, or stuck at the same place with every precaution taken: ask for help. Otherwise carry on, more carefully.
+		if (r.Code == 0) return Fail(L"The map was not built", L"Unreal was closed before it finished. Try again: work already done is kept.", e);
+		if (start >= 8 || (care == 2 && !on)) return LeastMemory < (3ull << 29) ? Fail(L"Unreal ran out of memory", L"Close other programs, above all the browser and games, then try again: work already done is kept. If it keeps happening, press Copy errors and paste them to Claude.", e) : Fail(L"The map was not built", L"Unreal keeps stopping at the same place. Press Copy errors and paste them to Claude.", e);
+		if (!care || !on) SetState("care", id + ":" + std::to_string(std::min(2, care + 1)));
+	}
+	for (auto& l : Lines(report)) if (l.compare(0, 7, "PROBLEM") == 0) { bad += l + "\r\n"; n++; }
+	if (!IsFile(MapFile())) return Fail(L"The map was not built", L"Unreal finished, but the map is missing. Press Copy errors and paste them to Claude.", bad + UnrealLog(r.Code));
+	if (Care(id) == 2) { n++; bad += "Unreal kept stopping while it prepared the lighting (care 2), so the game runs with simpler bounced light.\r\n" + MemoryLine(); }
 	if (Has(bad, "PROBLEM  map: ") || Has(bad, "the C++ module is not loaded")) return Fail(L"The map was not built", L"Unreal could not create or save the map. Try again. If it keeps happening, press Copy errors and paste them to Claude.", bad + UnrealLog(r.Code));
 	S grey = MaterialErrors(); if (!grey.empty()) { n++; bad += "Materials that did not compile:\r\n" + grey; }
 	SetState("map", id); if (n) Notes = bad;
@@ -337,23 +369,23 @@ static bool BuildMap(const S& id)
 // ---------------------------------------------------------------- 5. open the game
 struct Seek { DWORD Pid; bool Seen; };
 static BOOL CALLBACK SeekWindow(HWND h, LPARAM p) { Seek* s = (Seek*)p; DWORD id = 0; GetWindowThreadProcessId(h, &id); RECT r; wchar_t c[64] = L""; GetClassNameW(h, c, 64); if (id == s->Pid && IsWindowVisible(h) && GetWindowRect(h, &r) && r.right - r.left >= 640 && !wcsstr(c, L"Splash")) s->Seen = true; return !s->Seen; }
-static bool OpenGame()
+static bool OpenGame(const S& id)
 {
 	// Shader errors of the last game would be overwritten now, so keep them next to the other logs.
 	S grey = MaterialErrors(); if (!grey.empty()) WriteAll(LogDir() + L"\\materials.log", grey);
-	Tell(L"Opening the main menu. The first start is slow while Unreal prepares the graphics.");
-	auto env = EnvBlock(L"play"); W cmd = L"\"" + Engine + L"\\Engine\\Binaries\\Win64\\UnrealEditor.exe\" \"" + Root + L"\\Blackfern.uproject\" -game"; std::vector<wchar_t> c(cmd.begin(), cmd.end()); c.push_back(0); STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+	LeastMemory = Memory(false); Tell(L"Opening the main menu. The first start is slow while Unreal prepares the graphics.");
+	auto env = EnvBlock(L"play"); W cmd = L"\"" + Engine + L"\\Engine\\Binaries\\Win64\\UnrealEditor.exe\" \"" + Root + L"\\Blackfern.uproject\" -game" + CareFlags(Care(id)); std::vector<wchar_t> c(cmd.begin(), cmd.end()); c.push_back(0); STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
 	if (!CreateProcessW(0, c.data(), 0, 0, FALSE, CREATE_UNICODE_ENVIRONMENT, env.data(), Root.c_str(), &si, &pi)) return Fail(L"Could not start the game", L"UnrealEditor.exe did not start. Verify the engine in the Epic Games Launcher, then try again.");
 	AllowSetForegroundWindow(pi.dwProcessId); Seek s = { pi.dwProcessId, false }; bool over = false;
-	while (!Stop && !s.Seen && !over) { over = WaitForSingleObject(pi.hProcess, 400) == WAIT_OBJECT_0; EnumWindows(SeekWindow, (LPARAM)&s); PostMessageW(Wnd, MsgUpdate, 0, 0); }
+	while (!Stop && !s.Seen && !over) { LeastMemory = std::min(LeastMemory, (ULONGLONG)Memory(false)); over = WaitForSingleObject(pi.hProcess, 400) == WAIT_OBJECT_0; EnumWindows(SeekWindow, (LPARAM)&s); PostMessageW(Wnd, MsgUpdate, 0, 0); }
 	DWORD code = 0; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-	if (over && !s.Seen) return Fail(L"The game closed while starting", L"Press Copy errors and paste them to Claude, or try again.", UnrealLog(code));
+	if (over && !s.Seen) return Fail(L"The game closed while starting", L"Press Copy errors and paste them to Claude, or try again.", MemoryLine() + UnrealLog(code));
 	return !Stop;
 }
 static DWORD WINAPI Work(void*)
 {
 	CoInitializeEx(0, COINIT_APARTMENTTHREADED); S id; bool ok = false;
-	do { Begin(StepUnpack); if (!Unpack(id)) break; Note(StepUnpack, L"Done"); Begin(StepEngine); if (!FindEngine()) break; Begin(StepCompile); if (!Compile()) break; Begin(StepMap); if (!BuildMap(id)) break; Begin(StepOpen); if (!OpenGame()) break; ok = true; } while (0);
+	do { Begin(StepUnpack); if (!Unpack(id)) break; Note(StepUnpack, L"Done"); Begin(StepEngine); if (!FindEngine()) break; Begin(StepCompile); if (!Compile()) break; Begin(StepMap); if (!BuildMap(id)) break; Begin(StepOpen); if (!OpenGame(id)) break; ok = true; } while (0);
 	if (ok) { Guard g; Finished = true; Current = Steps; Part = 1; StepNote[StepOpen] = L"Done"; Status = Notes.empty() ? L"The game is running. This window closes by itself." : L"The game is running, but Unreal had trouble with some parts of it. Press Copy errors and paste them to Claude."; }
 	CoUninitialize(); PostMessageW(Wnd, MsgDone, 0, 0); return 0;
 }
